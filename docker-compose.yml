@@ -1,0 +1,76 @@
+# Every ${VAR:-default} can be overridden from the shell or a .env.docker file:
+#   docker compose --env-file .env.docker up --build
+name: competitor-pulse-v2
+
+x-server: &server
+  build: { context: ., target: server }
+  image: competitor-pulse-v2-server
+  environment:
+    DATABASE_URL: postgres://pulse:pulse@db:5432/pulse?sslmode=disable
+    SOURCE_BASE_URL: ${COMPOSE_SOURCE_BASE_URL:-http://listing-source:4002}
+    SOURCE_MAX_RPS: ${COMPOSE_SOURCE_MAX_RPS:-4.8}
+    POLL_INTERVAL_SECONDS: ${COMPOSE_POLL_INTERVAL_SECONDS:-20}
+    LLM_BASE_URL: ${COMPOSE_LLM_BASE_URL:-http://mock-llm:4001/v1}
+    LLM_API_KEY: ${COMPOSE_LLM_API_KEY:-mock-key}
+    LLM_MODEL: ${COMPOSE_LLM_MODEL:-mock-llm}
+    LLM_DAILY_CAP: ${COMPOSE_LLM_DAILY_CAP:-2000}
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment: { POSTGRES_USER: pulse, POSTGRES_PASSWORD: pulse, POSTGRES_DB: pulse }
+    volumes: [db-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -h 127.0.0.1 -U pulse -d pulse]
+      interval: 2s
+      retries: 30
+
+  migrate:
+    <<: *server
+    command: [npx, dbmate, --no-dump-schema, up]
+    depends_on: { db: { condition: service_healthy } }
+
+  worker:
+    <<: *server
+    command: [node, server/worker/main.ts]
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 20s
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      listing-source: { condition: service_started }
+      mock-llm: { condition: service_started }
+
+  api:
+    <<: *server
+    command: [node, server/api/main.ts]
+    init: true
+    restart: unless-stopped
+    ports: ["3100:3100"]
+    depends_on: { migrate: { condition: service_completed_successfully } }
+    healthcheck:
+      test: [CMD, wget, -qO-, "http://127.0.0.1:3100/api/competitors"]
+      interval: 2s
+      retries: 15
+
+  web:
+    build: { context: ., target: web }
+    ports: ["8088:80"]
+    depends_on: { api: { condition: service_healthy } }
+
+  listing-source:
+    image: node:24-alpine
+    command: [node, /sim/listing-source-server.mjs]
+    init: true
+    volumes: [./simulators/listing-source:/sim:ro]
+    ports: ["4002:4002"]
+
+  mock-llm:
+    image: python:3.13-alpine
+    command: [python3, -u, /sim/mock-llm-server.py]
+    init: true
+    volumes: [./simulators/mock-llm:/sim:ro]
+    ports: ["4001:4001"]
+
+volumes:
+  db-data:

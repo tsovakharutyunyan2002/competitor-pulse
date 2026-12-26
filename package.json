@@ -1,0 +1,28 @@
+{
+  "name": "competitor-pulse-v2",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "workspaces": ["web"],
+  "scripts": {
+    "migrate": "dbmate --env-file .env --no-dump-schema up",
+    "api": "node --env-file-if-exists=.env server/api/main.ts",
+    "worker": "node --env-file-if-exists=.env server/worker/main.ts",
+    "web": "npm run dev -w web",
+    "sim:source": "node simulators/listing-source/listing-source-server.mjs",
+    "sim:llm": "python3 simulators/mock-llm/mock-llm-server.py",
+    "typecheck": "tsc -p server && tsc -p web",
+    "test": "dbmate --env-file .env.test --no-dump-schema up && node --env-file=.env.test --test --test-concurrency=1 'server/test/*.test.ts'"
+  },
+  "dependencies": {
+    "dbmate": "^2.39.0",
+    "entities": "^9.0.0",
+    "fastify": "^5.12.10",
+    "postgres": "^4.3.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^7.1.2"
+  }
+}
